@@ -16,6 +16,8 @@ from farm_storage import (
     get_connection,
     get_stock_eggs,
     parse_date,
+    prompt_int,
+    prompt_float,
     prompt_trays_and_eggs,
     save_config,
 )
@@ -82,22 +84,12 @@ def log_collection(cfg: dict) -> None:
 
     saleable_eggs = old_eggs + new_eggs
 
-    old_brk_raw = input("\n[3] Old Cage Broken / Cracked Eggs today (Enter for 0): ").strip()
-    old_cage_broken = int(old_brk_raw) if old_brk_raw else 0
-    if old_cage_broken < 0:
-        raise ValueError("Old cage broken eggs cannot be negative.")
-
-    new_brk_raw = input("[4] New Cage Broken / Cracked Eggs today (Enter for 0): ").strip()
-    new_cage_broken = int(new_brk_raw) if new_brk_raw else 0
-    if new_cage_broken < 0:
-        raise ValueError("New cage broken eggs cannot be negative.")
+    old_cage_broken = prompt_int("\n[3] Old Cage Broken / Cracked Eggs today (Enter for 0): ", default=0, min_val=0)
+    new_cage_broken = prompt_int("[4] New Cage Broken / Cracked Eggs today (Enter for 0): ", default=0, min_val=0)
 
     broken_eggs = old_cage_broken + new_cage_broken
 
-    mort_raw = input("Bird Mortality today (Enter for 0): ").strip()
-    mortality = int(mort_raw) if mort_raw else 0
-    if mortality < 0:
-        raise ValueError("Mortality cannot be negative.")
+    mortality = prompt_int("Bird Mortality today (Enter for 0): ", default=0, min_val=0)
 
     notes = input("Optional Notes (e.g., feed change, shell quality): ").strip()
 
@@ -168,12 +160,10 @@ def log_sale(cfg: dict) -> None:
         method = "Home Use"
     else:
         default_p = cfg["default_tray_price_kes"]
-        price_str = input(f"Price per Tray in KES [Enter for {default_p:.0f}]: ").strip()
-        price = float(price_str) if price_str else default_p
+        price = prompt_float(f"Price per Tray in KES [Enter for {default_p:.0f}]: ", default=default_p, min_val=0.01)
         total_sale = round((eggs_sold / ept) * price, 2)
         print(f"Calculated Total Bill: KES {total_sale:,.2f}")
-        paid_str = input(f"Amount Paid Now in KES [Enter for {total_sale:.2f}]: ").strip()
-        paid = float(paid_str) if paid_str else total_sale
+        paid = prompt_float(f"Amount Paid Now in KES [Enter for {total_sale:.2f}]: ", default=total_sale, min_val=0.0)
         balance = round(max(0.0, total_sale - paid), 2)
         method = (
             input("Payment Method [M-Pesa / Cash / Credit] (Enter for M-Pesa): ").strip()
@@ -223,8 +213,8 @@ def settle_credit(cfg: dict) -> None:
             f"{format_trays(row[3], ept)} | Due: KES {row[6]:,.2f}"
         )
 
-    sale_id = int(input("\nEnter Sale ID to record payment: "))
-    amount = float(input("Amount received in KES: "))
+    sale_id = prompt_int("\nEnter Sale ID to record payment: ", min_val=1)
+    amount = prompt_float("Amount received in KES: ", min_val=0.01)
 
     cur.execute("SELECT sale_date, paid, balance_due FROM sales WHERE id = ?", (sale_id,))
     res = cur.fetchone()
@@ -251,7 +241,7 @@ def log_expense() -> None:
     """Record feed costs or operating expenses with mandatory reason for 'Other'."""
     print("\n--- LOG FEED OR FARM EXPENSE ---")
     exp_date = parse_date("Date")
-    print("  Categories: SP:Feeds | TS:Feeds | Medication | Labor | Other")
+    print("  Categories: Feeds | Medication | Labor | Other")
     category = input("Category [default: Other]: ").strip() or "Other"
 
     if category.lower() == "other":
@@ -264,10 +254,17 @@ def log_expense() -> None:
                 print("Reason is required when selecting 'Other' so it appears clearly in reports.")
         category = f"Other: {reason}"
         note = input("Extra details / Supplier note (optional): ").strip() or reason
+    elif category.lower() in ("f", "feed", "feeds") or "feed" in category.lower():
+        category = "Feeds"
+        feed_type = input("Feed Type / Brand (e.g., Layers Mash): ").strip() or "Layers Mash"
+        bags = prompt_int("Number of Bags: ", min_val=1)
+        price_per_bag = prompt_float("Price per Bag in KES (e.g., 4000): ", min_val=0.01)
+        amount = round(bags * price_per_bag, 2)
+        note = f"{feed_type} ({bags} bag(s) @ KES {price_per_bag:,.2f}/bag)"
+        print(f"Calculated Total Feed Cost: KES {amount:,.2f}")
     else:
-        note = input("Details / Supplier note (e.g., 10 bags Layers Mash): ").strip()
-
-    amount = float(input("Total Cost in KES (e.g., 27300): "))
+        note = input("Details / Supplier note: ").strip()
+        amount = prompt_float("Total Cost in KES: ", min_val=0.01)
 
     conn = get_connection()
     conn.execute(
@@ -290,8 +287,7 @@ def log_medication() -> None:
     med_date = parse_date("Treatment Date")
     desc = input("Medication / Supplement Name (e.g., Dewormer, Vitamins): ").strip()
     dosage = input("Dosage / Administration (e.g., 1ml per 2L water): ").strip()
-    days_str = input("Duration in Days (Enter for 0): ").strip()
-    days = int(days_str) if days_str else 0
+    days = prompt_int("Duration in Days (Enter for 0): ", default=0, min_val=0)
 
     next_raw = input("Next Due Date [DD/MM/YYYY, Enter if none]: ").strip()
     next_date = ""

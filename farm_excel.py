@@ -243,6 +243,8 @@ def export_native_excel(cfg: dict) -> None:
         ["Total Saleable Eggs Collected", format_trays(tot_good, ept)],
         ["Broken Eggs ? Old Cage", format_trays(tot_old_broken, ept)],
         ["Broken Eggs ? New Cage", format_trays(tot_new_broken, ept)],
+        ["Broken Eggs ? Old Cage", format_trays(tot_old_broken, ept)],
+        ["Broken Eggs ? New Cage", format_trays(tot_new_broken, ept)],
         ["Total Broken Eggs Recorded", format_trays(tot_broken, ept)],
         ["Total Eggs Sold / Used", format_trays(tot_sold, ept)],
         ["Current Stock on Hand", format_trays(stock_now, ept)],
@@ -287,8 +289,18 @@ def export_native_excel(cfg: dict) -> None:
  {''.join(sheets_xml)}
 </Workbook>"""
 
-    with open(excel_path, "w", encoding="utf-8") as f:
-        f.write(workbook_xml)
+    while True:
+        try:
+            with open(excel_path, "w", encoding="utf-8") as f:
+                f.write(workbook_xml)
+            break
+        except PermissionError:
+            retry = input(
+                f"\nFile '{excel_path}' is currently open in Excel. Close it and press Enter to retry (or type 'cancel'): "
+            ).strip()
+            if retry.lower() in ("cancel", "q"):
+                print("Excel export cancelled.")
+                return
 
     print(f"\nExported multi-tab Excel workbook successfully -> {excel_path}")
 

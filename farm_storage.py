@@ -233,3 +233,39 @@ prompt_egg_quantity = prompt_trays_and_eggs
 END OF BATCH 1 OF 5: farm_storage.py
 ================================================================================
 """
+
+
+def prompt_int(prompt_text: str, default: int | None = None, min_val: int = 0) -> int:
+    """Safely prompt for an integer, re-prompting on typos instead of crashing."""
+    while True:
+        raw = input(prompt_text).strip()
+        if raw.lower() in ("cancel", "exit", "q"):
+            raise ValueError("Operation cancelled by user.")
+        if not raw and default is not None:
+            return default
+        try:
+            val = int(raw)
+            if val < min_val:
+                print(f"  Invalid input: enter a whole number >= {min_val} (or type 'cancel').")
+                continue
+            return val
+        except ValueError:
+            print("  Invalid input: enter digits only (e.g., 5) or type 'cancel'.")
+
+
+def prompt_float(prompt_text: str, default: float | None = None, min_val: float = 0.0) -> float:
+    """Safely prompt for a decimal/currency amount, re-prompting on typos."""
+    while True:
+        raw = input(prompt_text).strip().replace(",", "")
+        if raw.lower() in ("cancel", "exit", "q"):
+            raise ValueError("Operation cancelled by user.")
+        if not raw and default is not None:
+            return default
+        try:
+            val = float(raw)
+            if val < min_val:
+                print(f"  Invalid input: enter an amount >= {min_val} (or type 'cancel').")
+                continue
+            return val
+        except ValueError:
+            print("  Invalid input: enter numbers only (e.g., 44000) or type 'cancel'.")
