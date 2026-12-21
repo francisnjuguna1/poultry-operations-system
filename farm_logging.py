@@ -91,7 +91,12 @@ def log_collection(cfg: dict) -> None:
 
     mortality = prompt_int("Bird Mortality today (Enter for 0): ", default=0, min_val=0)
 
-    notes = input("Optional Notes (e.g., feed change, shell quality): ").strip()
+    print("Flock Health Status: [1] Normal (Healthy)  [2] Sick / Illness  [3] Recovering")
+    status_pick = input("Select Health Status [Enter for 1 - Normal]: ").strip()
+    status_map = {"1": "Normal", "2": "Sick", "3": "Recovering"}
+    flock_status = status_map.get(status_pick, "Normal")
+
+    notes = input("Optional Notes (e.g., symptoms, feed change, shell quality): ").strip()
 
     if mortality > 0:
         cfg["active_birds"] = max(0, cfg["active_birds"] - mortality)
@@ -106,8 +111,8 @@ def log_collection(cfg: dict) -> None:
         """INSERT INTO collections
            (log_date, old_cage_eggs, new_cage_eggs, eggs_collected,
             old_cage_broken, new_cage_broken, broken_eggs,
-            mortality, active_birds, production_pct, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            mortality, active_birds, production_pct, flock_status, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             log_date,
             old_eggs,
@@ -119,6 +124,7 @@ def log_collection(cfg: dict) -> None:
             mortality,
             birds,
             prod_pct,
+            flock_status,
             notes,
         ),
     )
@@ -131,6 +137,7 @@ def log_collection(cfg: dict) -> None:
     print(f"  New Cage (Good) : {format_trays(new_eggs, ept)}")
     print(f"  Saleable Added  : {format_trays(saleable_eggs, ept)}")
     print(f"  Broken (Old/New): {old_cage_broken} old + {new_cage_broken} new = {broken_eggs} total")
+    print(f"  Flock Status    : {flock_status}")
     print(f"  Hen-Day Prod %  : {prod_pct}% ({total_laid} laid / {birds} birds)")
     if mortality > 0:
         print(f"  Mortality       : {mortality} bird(s) | Active Birds Now: {birds}")
@@ -163,19 +170,25 @@ def log_sale(cfg: dict) -> None:
         price = prompt_float(f"Price per Tray in KES [Enter for {default_p:.0f}]: ", default=default_p, min_val=0.01)
         total_sale = round((eggs_sold / ept) * price, 2)
         print(f"Calculated Total Bill: KES {total_sale:,.2f}")
-        paid = prompt_float(f"Amount Paid Now in KES [Enter for {total_sale:.2f}]: ", default=total_sale, min_val=0.0)
+        raw_paid = prompt_float(f"Amount Paid Now in KES [Enter for {total_sale:.2f}]: ", default=total_sale, min_val=0.0)
+        overpayment = round(max(0.0, raw_paid - total_sale), 2)
+        paid = round(min(raw_paid, total_sale), 2)
         balance = round(max(0.0, total_sale - paid), 2)
+        if overpayment > 0:
+            print(f"  OVERPAYMENT ALERT: Customer paid KES {raw_paid:,.2f} for a KES {total_sale:,.2f} bill ? Change Due: KES {overpayment:,.2f}")
         method = (
             input("Payment Method [M-Pesa / Cash / Credit] (Enter for M-Pesa): ").strip()
             or ("Credit" if balance > 0 else "M-Pesa")
         )
 
+    if "overpayment" not in locals():
+        overpayment = 0.0
     conn = get_connection()
     conn.execute(
         """INSERT INTO sales
-           (sale_date, buyer, eggs_sold, unit_price_per_tray, total_sale, paid, balance_due, payment_method)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (sale_date, buyer, eggs_sold, price, total_sale, paid, balance, method),
+           (sale_date, buyer, eggs_sold, unit_price_per_tray, total_sale, paid, balance_due, overpayment_credit, payment_method)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (sale_date, buyer, eggs_sold, price, total_sale, paid, balance, overpayment, method),
     )
     conn.commit()
     conn.close()
@@ -189,7 +202,7 @@ def log_sale(cfg: dict) -> None:
 # SECTION 3: CUSTOMER DEBT SETTLEMENT
 # ------------------------------------------------------------------------------
 def settle_credit(cfg: dict) -> None:
-    """List customers with unpaid balances, record payment, and show pulse."""
+    """List unpaid balances & tagged customer overpayments, record payment or settle overpayment."""
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""
@@ -199,40 +212,96 @@ def settle_credit(cfg: dict) -> None:
     """)
     unpaid = cur.fetchall()
 
-    if not unpaid:
-        print("\nNo unpaid customer balances.")
+    cur.execute("""
+        SELECT id, sale_date, buyer, overpayment_credit
+        FROM sales WHERE overpayment_credit > 0
+        ORDER BY sale_date ASC
+    """)
+    overpaid = cur.fetchall()
+
+    if not unpaid and not overpaid:
+        print("\nNo unpaid customer balances or tagged overpayments.")
         conn.close()
         return
 
-    count_word = "balance" if len(unpaid) == 1 else "balances"
-    print(f"\n--- UNPAID CUSTOMER BALANCES ({len(unpaid)} {count_word}) ---")
     ept = cfg["eggs_per_tray"]
-    for row in unpaid:
-        print(
-            f"ID #{row[0]} | {format_date_display(row[1])} | {row[2]} | "
-            f"{format_trays(row[3], ept)} | Due: KES {row[6]:,.2f}"
-        )
+    if unpaid:
+        count_word = "balance" if len(unpaid) == 1 else "balances"
+        print(f"\n--- UNPAID CUSTOMER BALANCES ({len(unpaid)} {count_word}) ---")
+        for row in unpaid:
+            print(
+                f"ID #{row[0]} | {format_date_display(row[1])} | {row[2]} | "
+                f"{format_trays(row[3], ept)} | Due: KES {row[6]:,.2f}"
+            )
 
-    sale_id = prompt_int("\nEnter Sale ID to record payment: ", min_val=1)
-    amount = prompt_float("Amount received in KES: ", min_val=0.01)
+    if overpaid:
+        print(f"\n--- TAGGED CUSTOMER OVERPAYMENTS ({len(overpaid)}) ---")
+        for row in overpaid:
+            print(
+                f"ID #{row[0]} | {format_date_display(row[1])} | {row[2]} [OVERPAYMENT TAG] | "
+                f"Credit Owed to Customer: KES {row[3]:,.2f}"
+            )
 
-    cur.execute("SELECT sale_date, paid, balance_due FROM sales WHERE id = ?", (sale_id,))
-    res = cur.fetchone()
-    if res:
-        orig_date, old_paid, old_bal = res
-        new_paid = round(old_paid + amount, 2)
-        new_bal = round(max(0.0, old_bal - amount), 2)
-        cur.execute(
-            "UPDATE sales SET paid = ?, balance_due = ? WHERE id = ?",
-            (new_paid, new_bal, sale_id),
-        )
-        conn.commit()
+    sale_id = prompt_int("\nEnter Sale ID to settle debt or clear overpayment tag (0 or Enter to go back): ", default=0, min_val=0)
+    if sale_id == 0:
         conn.close()
-        print(f"Updated ID #{sale_id} | New Balance Due: KES {new_bal:,.2f}")
-        print_live_financial_pulse(orig_date)
-    else:
+        print("Returned to main menu.")
+        return
+
+    cur.execute("SELECT buyer, sale_date, paid, balance_due, overpayment_credit FROM sales WHERE id = ?", (sale_id,))
+    res = cur.fetchone()
+    if not res:
         print("Sale ID not found.")
         conn.close()
+        return
+
+    buyer_name, orig_date, old_paid, old_bal, old_overpay = res
+
+    if old_bal == 0 and old_overpay > 0:
+        confirm = input(
+            f"Clear tagged overpayment of KES {old_overpay:,.2f} for {buyer_name} (ID #{sale_id})? [y/N]: "
+        ).strip().lower()
+        if confirm in ("y", "yes"):
+            cur.execute("UPDATE sales SET overpayment_credit = 0 WHERE id = ?", (sale_id,))
+            conn.commit()
+            print(f"Cleared overpayment tag for {buyer_name} (ID #{sale_id}).")
+        else:
+            print("Overpayment tag kept active.")
+        conn.close()
+        return
+
+    amount = prompt_float("Amount received in KES (0 to go back): ", default=0.0, min_val=0.0)
+    if amount == 0.0:
+        conn.close()
+        print("Returned to main menu.")
+        return
+
+    if old_bal <= 0:
+        print(f"Sale ID #{sale_id} ({buyer_name}) is already fully paid (Balance Due: KES 0.00).")
+        conn.close()
+        return
+
+    applied = round(min(amount, old_bal), 2)
+    extra_overpay = round(max(0.0, amount - old_bal), 2)
+    new_paid = round(old_paid + applied, 2)
+    new_bal = round(max(0.0, old_bal - applied), 2)
+    total_overpay = round(old_overpay + extra_overpay, 2)
+
+    cur.execute(
+        "UPDATE sales SET paid = ?, balance_due = ?, overpayment_credit = ? WHERE id = ?",
+        (new_paid, new_bal, total_overpay, sale_id),
+    )
+    conn.commit()
+    conn.close()
+
+    print("\n" + "-" * 66)
+    print(f"Updated ID #{sale_id} ({buyer_name}):")
+    print(f"  Applied to Debt : KES {applied:,.2f}")
+    print(f"  New Balance Due : KES {new_bal:,.2f}")
+    if total_overpay > 0:
+        print(f"  TAGGED OVERPAYMENT [{buyer_name}]: KES {total_overpay:,.2f} recorded on account.")
+    print("-" * 66)
+    print_live_financial_pulse(orig_date)
 
 # ------------------------------------------------------------------------------
 # SECTION 4: FEED PURCHASES & OPERATING EXPENSES
@@ -266,17 +335,96 @@ def log_expense() -> None:
         note = input("Details / Supplier note: ").strip()
         amount = prompt_float("Total Cost in KES: ", min_val=0.01)
 
+    raw_paid = prompt_float(f"Amount Paid Now in KES [Enter for {amount:.2f}]: ", default=amount, min_val=0.0)
+    if raw_paid > amount:
+        print(f"  Note: Capped at total bill KES {amount:,.2f} (Excess: KES {raw_paid - amount:,.2f}).")
+    paid_now = round(min(raw_paid, amount), 2)
+    exp_bal = round(max(0.0, amount - paid_now), 2)
+
     conn = get_connection()
     conn.execute(
         """INSERT INTO expenses
-           (exp_date, category, supplier_or_note, amount_kes)
-           VALUES (?, ?, ?, ?)""",
-        (exp_date, category, note, amount),
+           (exp_date, category, supplier_or_note, amount_kes, paid_kes, balance_due)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (exp_date, category, note, amount, paid_now, exp_bal),
     )
     conn.commit()
     conn.close()
-    print(f"Saved Expense ({format_date_display(exp_date)}): {category} - KES {amount:,.2f}")
+    print(
+        f"Saved Expense ({format_date_display(exp_date)}): {category} - Total: KES {amount:,.2f} | "
+        f"Paid: KES {paid_now:,.2f} | Unpaid Due: KES {exp_bal:,.2f}"
+    )
     print_live_financial_pulse(exp_date)
+
+
+def settle_expense() -> None:
+    """List unpaid labor/supplier bills and record partial or full settlement."""
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT id, exp_date, category, COALESCE(supplier_or_note, ''), amount_kes, paid_kes, balance_due
+        FROM expenses WHERE balance_due > 0
+        ORDER BY exp_date ASC
+    """)
+    unpaid = cur.fetchall()
+
+    if not unpaid:
+        print("\nNo unpaid labor or supplier bills.")
+        conn.close()
+        return
+
+    print(f"\n--- UNPAID LABOR & SUPPLIER BILLS ({len(unpaid)}) ---")
+    for row in unpaid:
+        print(
+            f"ID #{row[0]} | {format_date_display(row[1])} | {row[2]} ({row[3]}) | "
+            f"Total: KES {row[4]:,.2f} | Due: KES {row[6]:,.2f}"
+        )
+
+    exp_id = prompt_int("\nEnter Expense ID to settle (0 or Enter to go back): ", default=0, min_val=0)
+    if exp_id == 0:
+        conn.close()
+        print("Returned to main menu.")
+        return
+
+    cur.execute("SELECT exp_date, category, COALESCE(supplier_or_note, ''), paid_kes, balance_due FROM expenses WHERE id = ?", (exp_id,))
+    res = cur.fetchone()
+    if not res:
+        print("Expense ID not found.")
+        conn.close()
+        return
+
+    orig_date, cat, note, old_paid, old_bal = res
+    if old_bal <= 0:
+        print(f"Expense ID #{exp_id} ({cat}) is already fully settled.")
+        conn.close()
+        return
+
+    pay_amt = prompt_float("Amount paid in KES (0 to go back): ", default=0.0, min_val=0.0)
+    if pay_amt == 0.0:
+        conn.close()
+        print("Returned to main menu.")
+        return
+
+    applied = round(min(pay_amt, old_bal), 2)
+    overpay = round(max(0.0, pay_amt - old_bal), 2)
+    new_paid = round(old_paid + applied, 2)
+    new_bal = round(max(0.0, old_bal - applied), 2)
+
+    cur.execute(
+        "UPDATE expenses SET paid_kes = ?, balance_due = ? WHERE id = ?",
+        (new_paid, new_bal, exp_id),
+    )
+    conn.commit()
+    conn.close()
+
+    print("\n" + "-" * 66)
+    print(f"Updated Expense ID #{exp_id} ({cat} - {note}):")
+    print(f"  Paid Now        : KES {applied:,.2f}")
+    print(f"  Remaining Due   : KES {new_bal:,.2f}")
+    if overpay > 0:
+        print(f"  OVERPAYMENT ALERT: Extra KES {overpay:,.2f} paid ? return change.")
+    print("-" * 66)
+    print_live_financial_pulse(orig_date)
 
 # ------------------------------------------------------------------------------
 # SECTION 5: MEDICATIONS, VACCINES & SUPPLEMENT SCHEDULES

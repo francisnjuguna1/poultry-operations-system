@@ -111,12 +111,15 @@ def init_db() -> None:
             mortality INTEGER NOT NULL DEFAULT 0,
             active_birds INTEGER NOT NULL,
             production_pct REAL NOT NULL,
+            flock_status TEXT NOT NULL DEFAULT 'Normal',
             notes TEXT
         )
     """)
 
     cur.execute("PRAGMA table_info(collections)")
     existing_cols = {row[1] for row in cur.fetchall()}
+    if "flock_status" not in existing_cols:
+        cur.execute("ALTER TABLE collections ADD COLUMN flock_status TEXT NOT NULL DEFAULT 'Normal'")
     for col_name in ("old_cage_eggs", "new_cage_eggs", "old_cage_broken", "new_cage_broken", "broken_eggs"):
         if col_name not in existing_cols:
             cur.execute(f"ALTER TABLE collections ADD COLUMN {col_name} INTEGER NOT NULL DEFAULT 0")
@@ -131,9 +134,14 @@ def init_db() -> None:
             total_sale REAL NOT NULL,
             paid REAL NOT NULL,
             balance_due REAL NOT NULL,
+            overpayment_credit REAL NOT NULL DEFAULT 0,
             payment_method TEXT NOT NULL
         )
     """)
+
+    cur.execute("PRAGMA table_info(sales)")
+    if "overpayment_credit" not in {row[1] for row in cur.fetchall()}:
+        cur.execute("ALTER TABLE sales ADD COLUMN overpayment_credit REAL NOT NULL DEFAULT 0")
 
     cur.execute("""
         CREATE TABLE IF NOT EXISTS expenses (
@@ -141,9 +149,19 @@ def init_db() -> None:
             exp_date TEXT NOT NULL,
             category TEXT NOT NULL,
             supplier_or_note TEXT,
-            amount_kes REAL NOT NULL
+            amount_kes REAL NOT NULL,
+            paid_kes REAL NOT NULL DEFAULT 0,
+            balance_due REAL NOT NULL DEFAULT 0
         )
     """)
+
+    cur.execute("PRAGMA table_info(expenses)")
+    exp_cols = {row[1] for row in cur.fetchall()}
+    if "paid_kes" not in exp_cols:
+        cur.execute("ALTER TABLE expenses ADD COLUMN paid_kes REAL NOT NULL DEFAULT 0")
+        cur.execute("UPDATE expenses SET paid_kes = amount_kes")
+    if "balance_due" not in exp_cols:
+        cur.execute("ALTER TABLE expenses ADD COLUMN balance_due REAL NOT NULL DEFAULT 0")
 
     cur.execute("""
         CREATE TABLE IF NOT EXISTS medications (

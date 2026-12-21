@@ -13,6 +13,49 @@ from farm_storage import format_date_display, format_trays, get_connection, get_
 # ------------------------------------------------------------------------------
 # SECTION 1: WEEKLY & MONTHLY PERFORMANCE & PROFIT & LOSS REPORT
 # ------------------------------------------------------------------------------
+
+def print_health_phase_comparison(ept: int) -> None:
+    """Compare average daily production across Normal, Sick, and Recovering phases."""
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT COALESCE(flock_status, 'Normal') AS phase,
+               COUNT(DISTINCT log_date) AS days,
+               ROUND(AVG(day_eggs), 1) AS avg_eggs,
+               ROUND(AVG(day_pct), 1) AS avg_pct
+        FROM (
+            SELECT log_date,
+                   COALESCE(flock_status, 'Normal') AS flock_status,
+                   SUM(eggs_collected + broken_eggs) AS day_eggs,
+                   AVG(production_pct) AS day_pct
+            FROM collections
+            GROUP BY log_date, COALESCE(flock_status, 'Normal')
+        )
+        GROUP BY phase
+    """)
+    rows = {r[0]: (r[1], r[2], r[3]) for r in cur.fetchall()}
+    conn.close()
+
+    if not rows:
+        return
+
+    print("\n[PRODUCTION BY FLOCK HEALTH PHASE & DIFFERENCE]")
+    baseline = rows.get("Normal")
+    for phase in ("Normal", "Sick", "Recovering"):
+        if phase in rows:
+            days, avg_e, avg_p = rows[phase]
+            diff_str = ""
+            if baseline and phase != "Normal":
+                diff_e = round(avg_e - baseline[1], 1)
+                diff_p = round(avg_p - baseline[2], 1)
+                sign_e = "+" if diff_e >= 0 else ""
+                sign_p = "+" if diff_p >= 0 else ""
+                diff_str = f"  | Diff vs Normal: {sign_e}{diff_e:.0f} eggs/day ({sign_p}{diff_p:.1f}%)"
+            print(
+                f"  - {phase:<11} ({days}d): {avg_e:>6.0f} eggs/day "
+                f"({format_trays(int(round(avg_e)), ept)}) | {avg_p:>5.1f}%{diff_str}"
+            )
+
 def generate_report(start_date: str, end_date: str, title: str, cfg: dict) -> None:
     """Print complete production, broken eggs, sales, expenses, and Profit & Loss."""
     ept = cfg["eggs_per_tray"]
@@ -99,6 +142,7 @@ def generate_report(start_date: str, end_date: str, title: str, cfg: dict) -> No
     print(f"  Average Hen-Day Prod %    : {avg_prod:.1f}% (Target: {cfg['target_production_pct']}%)")
     print(f"  Period Mortality          : {mort} bird(s) | Active Flock: {cfg['active_birds']}")
     print(f"  Current Saleable Stock    : {format_trays(stock_now, ept)}")
+    print_health_phase_comparison(ept)
 
 
     print("\n[2] SALES & CASH FLOW")

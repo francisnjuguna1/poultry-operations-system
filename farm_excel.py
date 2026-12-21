@@ -90,7 +90,8 @@ def export_native_excel(cfg: dict) -> None:
     cur.execute("""
         SELECT log_date, old_cage_eggs, new_cage_eggs, eggs_collected,
                old_cage_broken, new_cage_broken, broken_eggs,
-               mortality, active_birds, production_pct, COALESCE(notes, '')
+               mortality, active_birds, production_pct,
+               COALESCE(flock_status, 'Normal') || CASE WHEN COALESCE(notes, '') != '' THEN ' | ' || notes ELSE '' END
         FROM collections ORDER BY log_date ASC
     """)
     col_rows = []
@@ -124,7 +125,7 @@ def export_native_excel(cfg: dict) -> None:
                 "Mortality",
                 "Active Birds",
                 "Hen-Day Prod %",
-                "Notes",
+                "Flock Status & Notes",
             ],
             col_rows,
             num_cols={4, 5, 6, 7, 8, 9},
@@ -173,16 +174,16 @@ def export_native_excel(cfg: dict) -> None:
 
     # --- SHEET 3: FEEDS & EXPENSES ---
     cur.execute("""
-        SELECT exp_date, category, COALESCE(supplier_or_note, ''), amount_kes
+        SELECT exp_date, category, COALESCE(supplier_or_note, ''), amount_kes, paid_kes, balance_due
         FROM expenses ORDER BY exp_date ASC
     """)
-    exp_rows = [[format_date_display(r[0]), r[1], r[2], r[3]] for r in cur.fetchall()]
+    exp_rows = [[format_date_display(r[0]), r[1], r[2], r[3], r[4], r[5]] for r in cur.fetchall()]
     sheets_xml.append(
         build_sheet_xml(
             "Feeds_and_Expenses",
-            ["Date", "Category", "Supplier / Details", "Amount (KES)"],
+            ["Date", "Category", "Supplier / Details", "Total Bill (KES)", "Paid (KES)", "Balance Due (KES)"],
             exp_rows,
-            curr_cols={3},
+            curr_cols={3, 4, 5},
         )
     )
 
@@ -212,7 +213,7 @@ def export_native_excel(cfg: dict) -> None:
                 "Dosage",
                 "Duration (Days)",
                 "Next Due Date",
-                "Notes",
+                "Flock Status & Notes",
             ],
             med_rows,
             num_cols={3},
@@ -227,9 +228,9 @@ def export_native_excel(cfg: dict) -> None:
     cur.execute("SELECT COALESCE(SUM(eggs_sold), 0) FROM sales")
     tot_sold = cur.fetchone()[0]
     cur.execute(
-        "SELECT COALESCE(SUM(total_sale), 0), COALESCE(SUM(paid), 0), COALESCE(SUM(balance_due), 0) FROM sales"
+        "SELECT COALESCE(SUM(total_sale), 0), COALESCE(SUM(paid), 0), COALESCE(SUM(balance_due), 0), COALESCE(SUM(overpayment_credit), 0) FROM sales"
     )
-    tot_rev, tot_cash, tot_cred = cur.fetchone()
+    tot_rev, tot_cash, tot_cred, tot_overpay = cur.fetchone()
     cur.execute("SELECT COALESCE(SUM(amount_kes), 0) FROM expenses")
     tot_exp = cur.fetchone()[0]
     conn.close()
@@ -251,6 +252,7 @@ def export_native_excel(cfg: dict) -> None:
         ["Total Billed Sales (KES)", f"KES {tot_rev:,.2f}"],
         ["Total Cash Collected (KES)", f"KES {tot_cash:,.2f}"],
         ["Unpaid Customer Balances (KES)", f"KES {tot_cred:,.2f}"],
+        ["Tagged Customer Overpayments (KES)", f"KES {tot_overpay:,.2f}"],
         ["Total Feeds & Expenses (KES)", f"KES {tot_exp:,.2f}"],
         ["Overall Net Profit / Loss (KES)", f"KES {net_pl:,.2f}"],
     ]

@@ -19,6 +19,7 @@ from farm_logging import (
     manage_records,
     print_live_financial_pulse,
     settle_credit,
+    settle_expense,
 )
 from farm_reports import generate_report
 from farm_storage import (
@@ -245,16 +246,17 @@ def main() -> None:
         print("  2. Log Egg Sale (Cash / M-Pesa / Credit)")
         print("  3. Settle Customer Credit / Debt")
         print("  4. Log Farm Expense (Feed / Vet / Labor / Other)")
-        print("  5. Log Medication / Vaccination Schedule")
-        print("  6. View Profit & Loss Reports (Daily / Weekly / Monthly)")
-        print("  7. Export Multi-Sheet Excel Workbook (.xls)")
-        print("  8. Edit or Delete Past Records")
-        print("  9. Update Farm Settings (Birds / Price / Target %)")
-        print(" 10. Switch Active Farm / Add New Farm")
+        print("  5. Settle Unpaid Labor / Supplier Bills")
+        print("  6. Log Medication / Vaccination Schedule")
+        print("  7. View Profit & Loss Reports (Daily / Weekly / Monthly)")
+        print("  8. Export Multi-Sheet Excel Workbook (.xls)")
+        print("  9. Edit or Delete Past Records")
+        print(" 10. Update Farm Settings (Birds / Price / Target %)")
+        print(" 11. Switch Active Farm / Add New Farm")
         print("  0. Exit")
         print("-" * 68)
 
-        choice = input("Select option (0-10): ").strip()
+        choice = input("Select option (0-11): ").strip()
         try:
             if choice == "1":
                 log_collection(cfg)
@@ -265,16 +267,18 @@ def main() -> None:
             elif choice == "4":
                 log_expense()
             elif choice == "5":
-                log_medication()
+                settle_expense()
             elif choice == "6":
-                run_reports_menu(cfg)
+                log_medication()
             elif choice == "7":
-                export_native_excel(cfg)
+                run_reports_menu(cfg)
             elif choice == "8":
-                manage_records(cfg)
+                export_native_excel(cfg)
             elif choice == "9":
-                cfg = update_farm_settings(cfg)
+                manage_records(cfg)
             elif choice == "10":
+                cfg = update_farm_settings(cfg)
+            elif choice == "11":
                 new_cfg = select_farm()
                 if new_cfg is not None:
                     cfg = new_cfg
@@ -282,7 +286,7 @@ def main() -> None:
                 print("Session closed.")
                 break
             else:
-                print("Invalid option. Enter a number between 0 and 10.")
+                print("Invalid option. Enter a number between 0 and 11.")
         except Exception as exc:
             print(f"\nOperation error: {exc}")
 
