@@ -1,15 +1,13 @@
 """
 ================================================================================
 MODULE:       poultry_manager.py
-PROJECT:      Multi-Farm Poultry Management System5
-
+PROJECT:      Multi-Farm Poultry Management System
 DESCRIPTION:  Main application entry point, active farm selector, setup wizard,
               and interactive operations menu loop.
 ================================================================================
 """
 
 import datetime as dt
-
 from farm_excel import export_native_excel
 from farm_logging import (
     log_collection,
