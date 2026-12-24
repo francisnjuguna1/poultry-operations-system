@@ -78,12 +78,95 @@ def build_sheet_xml(
 # ------------------------------------------------------------------------------
 # SECTION 2: MULTI-TAB WORKBOOK EXPORT
 # ------------------------------------------------------------------------------
+import datetime as dt
+
+def build_weekly_ledger_xml(cur, ept: int) -> str:
+    """Client Simple Weekly Ledger: tracks all eggs combined + Expenses column with live Excel fx formulas."""
+    events = []
+    cur.execute("SELECT log_date, eggs_collected + broken_eggs FROM collections ORDER BY log_date ASC, id ASC")
+    for d, total_eggs in cur.fetchall():
+        events.append((d, 1, "Egg collected", round(total_eggs / ept, 2), 0.0, 0.0, 0.0, 0.0, 0.0, "", 0.0))
+
+    cur.execute("SELECT sale_date, buyer, eggs_sold, unit_price_per_tray, total_sale, paid, balance_due, payment_method FROM sales ORDER BY sale_date ASC, id ASC")
+    for d, buyer, e, prc, tot, paid, bal, meth in cur.fetchall():
+        tx = "Home Use" if meth == "Home Use" else "Sold"
+        events.append((d, 2, tx, 0.0, round(e / ept, 2), float(prc), float(tot), float(paid), float(bal), buyer, 0.0))
+
+    cur.execute("SELECT exp_date, category, COALESCE(supplier_or_note, ''), amount_kes FROM expenses ORDER BY exp_date ASC, id ASC")
+    for d, cat, note, amt in cur.fetchall():
+        lbl = f"Expense: {cat}" + (f" ({note})" if note else "")
+        events.append((d, 3, lbl, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "", float(amt)))
+
+    events.sort(key=lambda x: (x[0], x[1]))
+    headers = [
+        "Date", "Transaction Type", "Quantity Collected", "Quantity Sold",
+        "Balance in Stock", "Unit Price", "Total Sale", "Paid",
+        "Balance (Cash)", "Buyer", "Expenses", "Profit"
+    ]
+    col_widths = [14, 28, 18, 15, 17, 13, 15, 14, 15, 22, 15, 15]
+    cols_xml = "".join(f'<Column ss:AutoFitWidth="0" ss:Width="{w * 6}"/>' for w in col_widths)
+
+    if not events:
+        hdr = "".join(f'<Cell ss:StyleID="sHeader"><Data ss:Type="String">{escape(h)}</Data></Cell>' for h in headers)
+        return f'<Worksheet ss:Name="Weekly_Ledger"><Table>{cols_xml}<Row>{hdr}</Row></Table></Worksheet>'
+
+    first_d = dt.date.fromisoformat(events[0][0])
+    stk = 0.0
+    weeks = {}
+    for ev in events:
+        wk = ((dt.date.fromisoformat(ev[0]) - first_d).days // 7) + 1
+        weeks.setdefault(wk, []).append(ev)
+
+    rows_xml = []
+    for wk in sorted(weeks):
+        rows_xml.append(f'<Row><Cell ss:StyleID="sWeek"><Data ss:Type="String">WEEK {wk}</Data></Cell>' + '<Cell ss:StyleID="sWeek"/>' * 11 + '</Row>')
+        rows_xml.append('<Row>' + ''.join(f'<Cell ss:StyleID="sHeader"><Data ss:Type="String">{escape(h)}</Data></Cell>' for h in headers) + '</Row>')
+        evs = weeks[wk]
+        w_c = w_s = w_tot = w_p = w_bal = w_e = 0.0
+        for i, (d, _, tx, qc, qs, prc, tot, paid, bal, buy, exp) in enumerate(evs):
+            stk = round(stk + qc - qs, 2)
+            w_c += qc; w_s += qs; w_tot += tot; w_p += paid; w_bal += bal; w_e += exp
+            sf = "=RC[-2]-RC[-1]" if (wk == 1 and i == 0) else ("=R[-4]C+RC[-2]-RC[-1]" if i == 0 else "=R[-1]C+RC[-2]-RC[-1]")
+            tf = ' ss:Formula="=RC[-3]*RC[-1]"' if qs > 0 else ""
+            bf = ' ss:Formula="=RC[-2]-RC[-1]"' if qs > 0 else ""
+            rows_xml.append(
+                f'<Row><Cell><Data ss:Type="String">{escape(format_date_display(d))}</Data></Cell>'
+                f'<Cell><Data ss:Type="String">{escape(tx)}</Data></Cell>'
+                f'<Cell ss:StyleID="sDec"><Data ss:Type="Number">{qc:.2f}</Data></Cell>'
+                f'<Cell ss:StyleID="sDec"><Data ss:Type="Number">{qs:.2f}</Data></Cell>'
+                f'<Cell ss:StyleID="sDec" ss:Formula="{sf}"><Data ss:Type="Number">{stk:.2f}</Data></Cell>'
+                f'<Cell ss:StyleID="sCurr"><Data ss:Type="Number">{prc:.2f}</Data></Cell>'
+                f'<Cell ss:StyleID="sCurr"{tf}><Data ss:Type="Number">{tot:.2f}</Data></Cell>'
+                f'<Cell ss:StyleID="sCurr"><Data ss:Type="Number">{paid:.2f}</Data></Cell>'
+                f'<Cell ss:StyleID="sCurr"{bf}><Data ss:Type="Number">{bal:.2f}</Data></Cell>'
+                f'<Cell><Data ss:Type="String">{escape(buy)}</Data></Cell>'
+                f'<Cell ss:StyleID="sCurr"><Data ss:Type="Number">{exp:.2f}</Data></Cell>'
+                f'<Cell><Data ss:Type="String">-</Data></Cell></Row>'
+            )
+        n = len(evs)
+        rows_xml.append(
+            f'<Row><Cell ss:StyleID="sTotal"><Data ss:Type="String">WEEK {wk} TOTAL</Data></Cell><Cell ss:StyleID="sTotal"/>'
+            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=SUM(R[-{n}]C:R[-1]C)"><Data ss:Type="Number">{w_c:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=SUM(R[-{n}]C:R[-1]C)"><Data ss:Type="Number">{w_s:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=R[-1]C"><Data ss:Type="Number">{stk:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotal"/>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{n}]C:R[-1]C)"><Data ss:Type="Number">{w_tot:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{n}]C:R[-1]C)"><Data ss:Type="Number">{w_p:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{n}]C:R[-1]C)"><Data ss:Type="Number">{w_bal:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotal"/>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{n}]C:R[-1]C)"><Data ss:Type="Number">{w_e:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=RC[-5]-RC[-1]"><Data ss:Type="Number">{w_tot - w_e:.2f}</Data></Cell></Row><Row/>'
+        )
+    return f'<Worksheet ss:Name="Weekly_Ledger"><Table>{cols_xml}{"".join(rows_xml)}</Table></Worksheet>'
+
+
 def export_native_excel(cfg: dict) -> None:
     """Export all active farm ledgers and Profit & Loss summary into its own folder."""
     ept = cfg["eggs_per_tray"]
     excel_path = get_excel_output_path(cfg)
     conn = get_connection()
     cur = conn.cursor()
+    simple_sheet_xml = build_weekly_ledger_xml(cur, ept)
     sheets_xml = []
 
     # --- SHEET 1: EGG COLLECTIONS (OLD CAGE + NEW CAGE + BROKEN EGGS) ---
@@ -238,39 +321,31 @@ def export_native_excel(cfg: dict) -> None:
     net_pl = tot_rev - tot_exp
     stock_now = get_stock_eggs()
 
-    summary_rows = [
-        ["Farm Name", cfg["farm_name"]],
-        ["Active Layer Birds", str(cfg["active_birds"])],
-        ["Total Saleable Eggs Collected", format_trays(tot_good, ept)],
-        ["Broken Eggs ? Old Cage", format_trays(tot_old_broken, ept)],
-        ["Broken Eggs ? New Cage", format_trays(tot_new_broken, ept)],
-        ["Broken Eggs ? Old Cage", format_trays(tot_old_broken, ept)],
-        ["Broken Eggs ? New Cage", format_trays(tot_new_broken, ept)],
-        ["Total Broken Eggs Recorded", format_trays(tot_broken, ept)],
-        ["Total Eggs Sold / Used", format_trays(tot_sold, ept)],
-        ["Current Stock on Hand", format_trays(stock_now, ept)],
-        ["Total Billed Sales (KES)", f"KES {tot_rev:,.2f}"],
-        ["Total Cash Collected (KES)", f"KES {tot_cash:,.2f}"],
-        ["Unpaid Customer Balances (KES)", f"KES {tot_cred:,.2f}"],
-        ["Tagged Customer Overpayments (KES)", f"KES {tot_overpay:,.2f}"],
-        ["Total Feeds & Expenses (KES)", f"KES {tot_exp:,.2f}"],
-        ["Overall Net Profit / Loss (KES)", f"KES {net_pl:,.2f}"],
-    ]
-    sheets_xml.append(
-        build_sheet_xml(
-            "Profit_and_Loss_Summary",
-            ["Farm Metric", "Current Value"],
-            summary_rows,
-        )
-    )
+    n_col = max(len(col_rows) + 1, 2)
+    n_sal = max(len(sales_rows) + 1, 2)
+    n_exp = max(len(exp_rows) + 1, 2)
 
-    workbook_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
-<?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
- xmlns:o="urn:schemas-microsoft-com:office:office"
- xmlns:x="urn:schemas-microsoft-com:office:excel"
- xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
- <Styles>
+    s_rows = [
+        f'<Row><Cell ss:StyleID="sHeader"><Data ss:Type="String">Farm Metric</Data></Cell><Cell ss:StyleID="sHeader"><Data ss:Type="String">Current Value (Live Formula)</Data></Cell></Row>',
+        f'<Row><Cell><Data ss:Type="String">Farm Name</Data></Cell><Cell><Data ss:Type="String">{escape(cfg["farm_name"])}</Data></Cell></Row>',
+        f'<Row><Cell><Data ss:Type="String">Active Layer Birds</Data></Cell><Cell ss:StyleID="sInt"><Data ss:Type="Number">{int(cfg["active_birds"])}</Data></Cell></Row>',
+        f'<Row><Cell><Data ss:Type="String">Total Saleable Eggs Collected</Data></Cell><Cell ss:StyleID="sInt" ss:Formula="=SUM(Egg_Collections!R2C5:R{n_col}C5)"><Data ss:Type="Number">{tot_good}</Data></Cell></Row>',
+        f'<Row><Cell><Data ss:Type="String">Broken Eggs - Old Cage</Data></Cell><Cell ss:StyleID="sInt" ss:Formula="=SUM(Egg_Collections!R2C6:R{n_col}C6)"><Data ss:Type="Number">{tot_old_broken}</Data></Cell></Row>',
+        f'<Row><Cell><Data ss:Type="String">Broken Eggs - New Cage</Data></Cell><Cell ss:StyleID="sInt" ss:Formula="=SUM(Egg_Collections!R2C7:R{n_col}C7)"><Data ss:Type="Number">{tot_new_broken}</Data></Cell></Row>',
+        f'<Row><Cell><Data ss:Type="String">Total Broken Eggs Recorded</Data></Cell><Cell ss:StyleID="sInt" ss:Formula="=R[-2]C+R[-1]C"><Data ss:Type="Number">{tot_broken}</Data></Cell></Row>',
+        f'<Row><Cell ss:StyleID="sTotal"><Data ss:Type="String">Gross Eggs Laid (Whole + Broken)</Data></Cell><Cell ss:StyleID="sTotal" ss:Formula="=R[-4]C+R[-1]C"><Data ss:Type="Number">{tot_good + tot_broken}</Data></Cell></Row>',
+        f'<Row><Cell><Data ss:Type="String">Total Eggs Sold / Settled</Data></Cell><Cell ss:StyleID="sInt" ss:Formula="=SUM(Egg_Sales_and_Credit!R2C4:R{n_sal}C4)"><Data ss:Type="Number">{tot_sold}</Data></Cell></Row>',
+        f'<Row><Cell><Data ss:Type="String">Current Stock on Hand (Eggs)</Data></Cell><Cell ss:StyleID="sInt" ss:Formula="=R[-6]C-R[-1]C"><Data ss:Type="Number">{stock_now}</Data></Cell></Row>',
+        f'<Row><Cell><Data ss:Type="String">Current Stock on Hand (Trays)</Data></Cell><Cell ss:StyleID="sDec" ss:Formula="=R[-1]C/{ept}"><Data ss:Type="Number">{stock_now / ept:.2f}</Data></Cell></Row>',
+        f'<Row><Cell><Data ss:Type="String">Total Billed Sales (KES)</Data></Cell><Cell ss:StyleID="sCurr" ss:Formula="=SUM(Egg_Sales_and_Credit!R2C6:R{n_sal}C6)"><Data ss:Type="Number">{tot_rev:.2f}</Data></Cell></Row>',
+        f'<Row><Cell><Data ss:Type="String">Total Cash Collected (KES)</Data></Cell><Cell ss:StyleID="sCurr" ss:Formula="=SUM(Egg_Sales_and_Credit!R2C7:R{n_sal}C7)"><Data ss:Type="Number">{tot_cash:.2f}</Data></Cell></Row>',
+        f'<Row><Cell><Data ss:Type="String">Unpaid Customer Balances (KES)</Data></Cell><Cell ss:StyleID="sCurr" ss:Formula="=R[-2]C-R[-1]C"><Data ss:Type="Number">{tot_cred:.2f}</Data></Cell></Row>',
+        f'<Row><Cell><Data ss:Type="String">Total Feeds &amp; Expenses (KES)</Data></Cell><Cell ss:StyleID="sCurr" ss:Formula="=SUM(Feeds_and_Expenses!R2C4:R{n_exp}C4)"><Data ss:Type="Number">{tot_exp:.2f}</Data></Cell></Row>',
+        f'<Row><Cell ss:StyleID="sTotal"><Data ss:Type="String">Overall Net Profit / Loss (KES)</Data></Cell><Cell ss:StyleID="sTotalCurr" ss:Formula="=R[-4]C-R[-1]C"><Data ss:Type="Number">{net_pl:.2f}</Data></Cell></Row>',
+    ]
+    sheets_xml.append(f'<Worksheet ss:Name="Profit_and_Loss_Summary"><Table><Column ss:AutoFitWidth="0" ss:Width="240"/><Column ss:AutoFitWidth="0" ss:Width="150"/>{"".join(s_rows)}</Table></Worksheet>')
+
+    styles_block = """ <Styles>
   <Style ss:ID="Default" ss:Name="Normal">
    <Font ss:FontName="Calibri" ss:Size="11"/>
   </Style>
@@ -287,27 +362,55 @@ def export_native_excel(cfg: dict) -> None:
   <Style ss:ID="sCurr">
    <NumberFormat ss:Format="#,##0.00"/>
   </Style>
- </Styles>
- {''.join(sheets_xml)}
-</Workbook>"""
+  <Style ss:ID="sWeek">
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1"/>
+   <Interior ss:Color="#FFD966" ss:Pattern="Solid"/>
+  </Style>
+  <Style ss:ID="sTotal">
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1"/>
+   <Interior ss:Color="#F2F2F2" ss:Pattern="Solid"/>
+  </Style>
+  <Style ss:ID="sTotalDec">
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1"/>
+   <Interior ss:Color="#F2F2F2" ss:Pattern="Solid"/>
+   <NumberFormat ss:Format="0.00"/>
+  </Style>
+  <Style ss:ID="sTotalCurr">
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1"/>
+   <Interior ss:Color="#F2F2F2" ss:Pattern="Solid"/>
+   <NumberFormat ss:Format="#,##0.00"/>
+  </Style>
+ </Styles>"""
 
-    while True:
-        try:
-            with open(excel_path, "w", encoding="utf-8") as f:
-                f.write(workbook_xml)
-            break
-        except PermissionError:
-            retry = input(
-                f"\nFile '{excel_path}' is currently open in Excel. Close it and press Enter to retry (or type 'cancel'): "
-            ).strip()
-            if retry.lower() in ("cancel", "q"):
-                print("Excel export cancelled.")
-                return
+    def wrap_wb(body_xml: str) -> str:
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<?mso-application progid="Excel.Sheet"?>\n'
+            '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"\n'
+            ' xmlns:o="urn:schemas-microsoft-com:office:office"\n'
+            ' xmlns:x="urn:schemas-microsoft-com:office:excel"\n'
+            ' xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">\n'
+            f'{styles_block}\n{body_xml}\n</Workbook>'
+        )
 
-    print(f"\nExported multi-tab Excel workbook successfully -> {excel_path}")
+    base_str = str(excel_path)
+    simple_path = base_str.replace(".xls", "_Simple_Weekly_Ledger.xls") if base_str.endswith(".xls") else base_str + "_Simple_Weekly_Ledger.xls"
+    detailed_path = base_str.replace(".xls", "_Detailed_Ledger.xls") if base_str.endswith(".xls") else base_str + "_Detailed_Ledger.xls"
 
-"""
-================================================================================
-END OF BATCH 4 OF 5: farm_excel.py
-================================================================================
-"""
+    for out_file, content_xml in ((simple_path, wrap_wb(simple_sheet_xml)), (detailed_path, wrap_wb("".join(sheets_xml)))):
+        while True:
+            try:
+                with open(out_file, "w", encoding="utf-8") as f:
+                    f.write(content_xml)
+                break
+            except PermissionError:
+                retry = input(
+                    f"\nFile '{out_file}' is currently open in Excel. Close it and press Enter to retry (or type 'cancel'): "
+                ).strip()
+                if retry.lower() in ("cancel", "q"):
+                    print("Excel export cancelled.")
+                    return
+
+    print(f"\nExported TWO Excel workbooks successfully:")
+    print(f"  1. Client Simple Weekly Ledger : {simple_path}")
+    print(f"  2. Detailed 5-Tab Ledger       : {detailed_path}")
