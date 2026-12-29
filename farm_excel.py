@@ -121,13 +121,13 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
     stk = 0.0
     prev_total_row = None
 
-    def make_event_row(ev, prev_stock_row):
+    def make_event_row(ev, row_offset):
         nonlocal stk
         d, _, tx, qc, qs, prc, tot, paid, bal, buy, exp = ev
         qc_trays = round(qc / ept, 2)
         qs_trays = round(qs / ept, 2)
         stk = round(stk + qc_trays - qs_trays, 2)
-        sf = "=RC[-2]-RC[-1]" if prev_stock_row is None else f"=R{prev_stock_row}C+RC[-2]-RC[-1]"
+        sf = "=RC[-2]-RC[-1]" if row_offset is None else f"=R[-{row_offset}]C+RC[-2]-RC[-1]"
         qcf = f' ss:Formula="={qc}/{ept}"' if qc > 0 else ""
         qsf = f' ss:Formula="={qs}/{ept}"' if qs > 0 else ""
         tf = ' ss:Formula="=RC[-3]*RC[-1]"' if qs > 0 else ""
@@ -159,20 +159,20 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
         out_evs = [e for e in evs if e[1] != 1]
 
         first_data_row = cur_row + 1
-        last_stock_row = prev_total_row
+        offset_to_prev = None if prev_total_row is None else (cur_row + 1 - prev_total_row)
 
         # 2. All Collections for the week first
         for ev in coll_evs:
-            rows_xml.append(make_event_row(ev, last_stock_row))
+            rows_xml.append(make_event_row(ev, offset_to_prev))
             cur_row += 1
-            last_stock_row = cur_row
+            offset_to_prev = 1
 
         # 3. Sold & Expenses section at the bottom after the week's collections
         if out_evs:
             for ev in out_evs:
-                rows_xml.append(make_event_row(ev, last_stock_row))
+                rows_xml.append(make_event_row(ev, offset_to_prev))
                 cur_row += 1
-                last_stock_row = cur_row
+                offset_to_prev = 1
 
         last_data_row = cur_row
         w_c = round(sum(e[3] for e in evs) / ept, 2)
@@ -185,15 +185,15 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
         # 4. Weekly Total row with exact R1C1 SUM ranges
         rows_xml.append(
             f'<Row><Cell ss:StyleID="sTotal"><Data ss:Type="String">WEEK {wk} TOTAL</Data></Cell><Cell ss:StyleID="sTotal"/>'
-            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_c:.2f}</Data></Cell>'
-            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_s:.2f}</Data></Cell>'
-            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=R{last_data_row}C"><Data ss:Type="Number">{stk:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=SUM(R[-{last_data_row - first_data_row + 1}]C:R[-1]C)"><Data ss:Type="Number">{w_c:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=SUM(R[-{last_data_row - first_data_row + 1}]C:R[-1]C)"><Data ss:Type="Number">{w_s:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=R[-1]C"><Data ss:Type="Number">{stk:.2f}</Data></Cell>'
             f'<Cell ss:StyleID="sTotal"/>'
-            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_tot:.2f}</Data></Cell>'
-            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_p:.2f}</Data></Cell>'
-            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_bal:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{last_data_row - first_data_row + 1}]C:R[-1]C)"><Data ss:Type="Number">{w_tot:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{last_data_row - first_data_row + 1}]C:R[-1]C)"><Data ss:Type="Number">{w_p:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{last_data_row - first_data_row + 1}]C:R[-1]C)"><Data ss:Type="Number">{w_bal:.2f}</Data></Cell>'
             f'<Cell ss:StyleID="sTotal"/>'
-            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_e:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{last_data_row - first_data_row + 1}]C:R[-1]C)"><Data ss:Type="Number">{w_e:.2f}</Data></Cell>'
             f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=RC[-5]-RC[-1]"><Data ss:Type="Number">{w_tot - w_e:.2f}</Data></Cell><Cell ss:StyleID="sTotal"><Data ss:Type="String">Cols = SUM(Week); Profit = Total Sale - Expenses</Data></Cell></Row>'
         )
         cur_row += 1
