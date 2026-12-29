@@ -87,7 +87,7 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
     for d, total_eggs in cur.fetchall():
         events.append((d, 1, "Egg collected", round(total_eggs / ept, 2), 0.0, 0.0, 0.0, 0.0, 0.0, "", 0.0))
 
-    cur.execute("SELECT sale_date, buyer, eggs_sold, unit_price_per_tray, total_sale, paid, balance_due, payment_method FROM sales ORDER BY sale_date ASC, id ASC")
+    cur.execute("SELECT sale_date, buyer, eggs_sold, unit_price_per_tray, total_sale, paid, balance_due, payment_method FROM sales WHERE COALESCE(payment_method, '') != 'Home Use' ORDER BY sale_date ASC, id ASC")
     for d, buyer, e, prc, tot, paid, bal, meth in cur.fetchall():
         tx = "Home Use" if meth == "Home Use" else "Sold"
         events.append((d, 2, tx, 0.0, round(e / ept, 2), float(prc), float(tot), float(paid), float(bal), buyer, 0.0))
@@ -165,11 +165,6 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
 
         # 3. Sold & Expenses section at the bottom after the week's collections
         if out_evs:
-            rows_xml.append(
-                f'<Row><Cell ss:StyleID="sSubHeader"><Data ss:Type="String">SOLD &amp; EXPENSES (WEEK {wk})</Data></Cell>'
-                + '<Cell ss:StyleID="sSubHeader"/>' * 11 + '</Row>'
-            )
-            cur_row += 1
             for ev in out_evs:
                 rows_xml.append(make_event_row(ev, last_stock_row))
                 cur_row += 1
@@ -409,13 +404,13 @@ def export_native_excel(cfg: dict) -> None:
   </Style>
   <Style ss:ID="sWeek">
    <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1"/>
-   <Interior ss:Color="#FFD966" ss:Pattern="Solid"/>
+   <Interior ss:Color="#D9E1F2" ss:Pattern="Solid"/>
   </Style>
   <Style ss:ID="sSubHeader">
    <Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#1F4E78"/>
    <Interior ss:Color="#D9E1F2" ss:Pattern="Solid"/>
   </Style>
-  <Style ss:ID="sTotal">
+  <Style ss:ID="sTotal"><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#8EA9DB"/><Border ss:Position="Bottom" ss:LineStyle="Double" ss:Weight="3" ss:Color="#1F4E78"/></Borders>
    <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1"/>
    <Interior ss:Color="#F2F2F2" ss:Pattern="Solid"/>
   </Style>
