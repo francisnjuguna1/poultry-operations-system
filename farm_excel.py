@@ -92,10 +92,7 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
         tx = "Home Use" if meth == "Home Use" else "Sold"
         events.append((d, 2, tx, 0.0, round(e / ept, 2), float(prc), float(tot), float(paid), float(bal), buyer, 0.0))
 
-    cur.execute("SELECT exp_date, category, COALESCE(supplier_or_note, ''), amount_kes FROM expenses ORDER BY exp_date ASC, id ASC")
-    for d, cat, note, amt in cur.fetchall():
-        lbl = f"Expense: {cat}" + (f" ({note})" if note else "")
-        events.append((d, 3, lbl, 0, 0, 0.0, 0.0, 0.0, 0.0, "", float(amt)))
+
 
     events.sort(key=lambda x: (x[0], x[1]))
     headers = [
@@ -180,9 +177,10 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
         w_tot = sum(e[6] for e in evs)
         w_p = sum(e[7] for e in evs)
         w_bal = sum(e[8] for e in evs)
-        w_e = sum(e[10] for e in evs)
+        cur.execute("SELECT exp_date, amount_kes FROM expenses")
+        w_e = sum(float(amt) for ed, amt in cur.fetchall() if ((dt.date.fromisoformat(ed) - first_d).days // 7) + 1 == wk)
 
-        # 4. Weekly Total row with exact R1C1 SUM ranges
+        # 4. Weekly Total row: Expenses sits directly in the total row so it never pollutes Collected Trays
         rows_xml.append(
             f'<Row><Cell ss:StyleID="sTotal"><Data ss:Type="String">WEEK {wk} TOTAL</Data></Cell><Cell ss:StyleID="sTotal"/>'
             f'<Cell ss:StyleID="sTotalDec" ss:Formula="=SUM(R[-{last_data_row - first_data_row + 1}]C:R[-1]C)"><Data ss:Type="Number">{w_c:.2f}</Data></Cell>'
@@ -193,7 +191,7 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
             f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{last_data_row - first_data_row + 1}]C:R[-1]C)"><Data ss:Type="Number">{w_p:.2f}</Data></Cell>'
             f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{last_data_row - first_data_row + 1}]C:R[-1]C)"><Data ss:Type="Number">{w_bal:.2f}</Data></Cell>'
             f'<Cell ss:StyleID="sTotal"/>'
-            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{last_data_row - first_data_row + 1}]C:R[-1]C)"><Data ss:Type="Number">{w_e:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalCurr"><Data ss:Type="Number">{w_e:.2f}</Data></Cell>'
             f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=RC[-5]-RC[-1]"><Data ss:Type="Number">{w_tot - w_e:.2f}</Data></Cell><Cell ss:StyleID="sTotal"><Data ss:Type="String">Cols = SUM(Week); Profit = Total Sale - Expenses</Data></Cell></Row>'
         )
         cur_row += 1
