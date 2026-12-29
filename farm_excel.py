@@ -1,4 +1,4 @@
-﻿"""
+"""
 ================================================================================
 START OF BATCH 4 OF 5: farm_excel.py
 PROJECT:      Multi-Farm Poultry Management & Profit & Loss System
@@ -103,7 +103,7 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
         "Balance in Stock", "Unit Price", "Total Sale", "Paid",
         "Balance (Cash)", "Buyer", "Expenses", "Profit", "Formula Used"
     ]
-    col_widths =
+    col_widths = (14, 28, 18, 15, 17, 13, 15, 14, 15, 22, 15, 15, 42)
     cols_xml = "".join(f'<Column ss:AutoFitWidth="0" ss:Width="{w * 6}"/>' for w in col_widths)
 
     if not events:
