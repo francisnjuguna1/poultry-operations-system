@@ -90,7 +90,7 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
     cur.execute("SELECT sale_date, buyer, eggs_sold, unit_price_per_tray, total_sale, paid, balance_due, payment_method FROM sales WHERE COALESCE(payment_method, '') != 'Home Use' ORDER BY sale_date ASC, id ASC")
     for d, buyer, e, prc, tot, paid, bal, meth in cur.fetchall():
         tx = "Home Use" if meth == "Home Use" else "Sold"
-        events.append((d, 2, tx, 0.0, round(e / ept, 2), float(prc), float(tot), float(paid), float(bal), buyer, 0.0))
+        events.append((d, 2, tx, 0.0, int(e), float(prc), float(tot), float(paid), float(bal), buyer, 0.0))
 
 
 
