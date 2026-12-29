@@ -101,9 +101,9 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
     headers = [
         "Date", "Transaction Type", "Quantity Collected", "Quantity Sold",
         "Balance in Stock", "Unit Price", "Total Sale", "Paid",
-        "Balance (Cash)", "Buyer", "Expenses", "Profit"
+        "Balance (Cash)", "Buyer", "Expenses", "Profit", "Formula Used"
     ]
-    col_widths = [14, 28, 18, 15, 17, 13, 15, 14, 15, 22, 15, 15]
+    col_widths =
     cols_xml = "".join(f'<Column ss:AutoFitWidth="0" ss:Width="{w * 6}"/>' for w in col_widths)
 
     if not events:
@@ -140,12 +140,12 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
             f'<Cell ss:StyleID="sCurr"{bf}><Data ss:Type="Number">{bal:.2f}</Data></Cell>'
             f'<Cell><Data ss:Type="String">{escape(buy)}</Data></Cell>'
             f'<Cell ss:StyleID="sCurr"><Data ss:Type="Number">{exp:.2f}</Data></Cell>'
-            f'<Cell><Data ss:Type="String">-</Data></Cell></Row>'
+            f'<Cell><Data ss:Type="String">-</Data></Cell><Cell><Data ss:Type="String">{"Stock = Prev + Collected - Sold; Sale = Qty * Price" if qs > 0 else "Stock = Prev + Collected - Sold"}</Data></Cell></Row>'
         )
 
     for wk in sorted(weeks):
         # 1. Week banner + column headers
-        rows_xml.append(f'<Row><Cell ss:StyleID="sWeek"><Data ss:Type="String">WEEK {wk}</Data></Cell>' + '<Cell ss:StyleID="sWeek"/>' * 11 + '</Row>')
+        rows_xml.append(f'<Row><Cell ss:StyleID="sWeek"><Data ss:Type="String">WEEK {wk}</Data></Cell>' + '<Cell ss:StyleID="sWeek"/>' * 12 + '</Row>')
         cur_row += 1
         rows_xml.append('<Row>' + ''.join(f'<Cell ss:StyleID="sHeader"><Data ss:Type="String">{escape(h)}</Data></Cell>' for h in headers) + '</Row>')
         cur_row += 1
@@ -190,7 +190,7 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
             f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_bal:.2f}</Data></Cell>'
             f'<Cell ss:StyleID="sTotal"/>'
             f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_e:.2f}</Data></Cell>'
-            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=RC[-5]-RC[-1]"><Data ss:Type="Number">{w_tot - w_e:.2f}</Data></Cell></Row>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=RC[-5]-RC[-1]"><Data ss:Type="Number">{w_tot - w_e:.2f}</Data></Cell><Cell ss:StyleID="sTotal"><Data ss:Type="String">Cols = SUM(Week); Profit = Total Sale - Expenses</Data></Cell></Row>'
         )
         cur_row += 1
         prev_total_row = cur_row
@@ -410,7 +410,7 @@ def export_native_excel(cfg: dict) -> None:
    <Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#1F4E78"/>
    <Interior ss:Color="#D9E1F2" ss:Pattern="Solid"/>
   </Style>
-  <Style ss:ID="sTotal"><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#8EA9DB"/><Border ss:Position="Bottom" ss:LineStyle="Double" ss:Weight="3" ss:Color="#1F4E78"/></Borders><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#8EA9DB"/><Border ss:Position="Bottom" ss:LineStyle="Double" ss:Weight="3" ss:Color="#1F4E78"/></Borders>
+  <Style ss:ID="sTotal"><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#8EA9DB"/><Border ss:Position="Bottom" ss:LineStyle="Double" ss:Weight="3" ss:Color="#1F4E78"/></Borders>
    <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1"/>
    <Interior ss:Color="#F2F2F2" ss:Pattern="Solid"/>
   </Style>
