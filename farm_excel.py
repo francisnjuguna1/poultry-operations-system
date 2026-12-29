@@ -85,7 +85,7 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
     events = []
     cur.execute("SELECT log_date, eggs_collected + broken_eggs FROM collections ORDER BY log_date ASC, id ASC")
     for d, total_eggs in cur.fetchall():
-        events.append((d, 1, "Egg collected", round(total_eggs / ept, 2), 0.0, 0.0, 0.0, 0.0, 0.0, "", 0.0))
+        events.append((d, 1, "Egg collected", int(total_eggs), 0, 0.0, 0.0, 0.0, 0.0, "", 0.0))
 
     cur.execute("SELECT sale_date, buyer, eggs_sold, unit_price_per_tray, total_sale, paid, balance_due, payment_method FROM sales WHERE COALESCE(payment_method, '') != 'Home Use' ORDER BY sale_date ASC, id ASC")
     for d, buyer, e, prc, tot, paid, bal, meth in cur.fetchall():
@@ -95,7 +95,7 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
     cur.execute("SELECT exp_date, category, COALESCE(supplier_or_note, ''), amount_kes FROM expenses ORDER BY exp_date ASC, id ASC")
     for d, cat, note, amt in cur.fetchall():
         lbl = f"Expense: {cat}" + (f" ({note})" if note else "")
-        events.append((d, 3, lbl, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "", float(amt)))
+        events.append((d, 3, lbl, 0, 0, 0.0, 0.0, 0.0, 0.0, "", float(amt)))
 
     events.sort(key=lambda x: (x[0], x[1]))
     headers = [
@@ -124,15 +124,19 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
     def make_event_row(ev, prev_stock_row):
         nonlocal stk
         d, _, tx, qc, qs, prc, tot, paid, bal, buy, exp = ev
-        stk = round(stk + qc - qs, 2)
+        qc_trays = round(qc / ept, 2)
+        qs_trays = round(qs / ept, 2)
+        stk = round(stk + qc_trays - qs_trays, 2)
         sf = "=RC[-2]-RC[-1]" if prev_stock_row is None else f"=R{prev_stock_row}C+RC[-2]-RC[-1]"
+        qcf = f' ss:Formula="={qc}/{ept}"' if qc > 0 else ""
+        qsf = f' ss:Formula="={qs}/{ept}"' if qs > 0 else ""
         tf = ' ss:Formula="=RC[-3]*RC[-1]"' if qs > 0 else ""
         bf = ' ss:Formula="=RC[-2]-RC[-1]"' if qs > 0 else ""
         return (
             f'<Row><Cell><Data ss:Type="String">{escape(format_date_display(d))}</Data></Cell>'
             f'<Cell><Data ss:Type="String">{escape(tx)}</Data></Cell>'
-            f'<Cell ss:StyleID="sDec"><Data ss:Type="Number">{qc:.2f}</Data></Cell>'
-            f'<Cell ss:StyleID="sDec"><Data ss:Type="Number">{qs:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sDec"{qcf}><Data ss:Type="Number">{qc_trays:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sDec"{qsf}><Data ss:Type="Number">{qs_trays:.2f}</Data></Cell>'
             f'<Cell ss:StyleID="sDec" ss:Formula="{sf}"><Data ss:Type="Number">{stk:.2f}</Data></Cell>'
             f'<Cell ss:StyleID="sCurr"><Data ss:Type="Number">{prc:.2f}</Data></Cell>'
             f'<Cell ss:StyleID="sCurr"{tf}><Data ss:Type="Number">{tot:.2f}</Data></Cell>'
@@ -171,8 +175,8 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
                 last_stock_row = cur_row
 
         last_data_row = cur_row
-        w_c = sum(e[3] for e in evs)
-        w_s = sum(e[4] for e in evs)
+        w_c = round(sum(e[3] for e in evs) / ept, 2)
+        w_s = round(sum(e[4] for e in evs) / ept, 2)
         w_tot = sum(e[6] for e in evs)
         w_p = sum(e[7] for e in evs)
         w_bal = sum(e[8] for e in evs)
