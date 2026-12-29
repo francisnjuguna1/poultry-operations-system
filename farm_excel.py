@@ -1,4 +1,4 @@
-"""
+﻿"""
 ================================================================================
 START OF BATCH 4 OF 5: farm_excel.py
 PROJECT:      Multi-Farm Poultry Management & Profit & Loss System
