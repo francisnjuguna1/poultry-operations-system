@@ -81,7 +81,7 @@ def build_sheet_xml(
 import datetime as dt
 
 def build_weekly_ledger_xml(cur, ept: int) -> str:
-    """Client Simple Weekly Ledger: tracks all eggs combined + Expenses column with live Excel fx formulas."""
+    """Client Simple Weekly Ledger: Collections first, then Sold & Expenses section at the bottom of each week."""
     events = []
     cur.execute("SELECT log_date, eggs_collected + broken_eggs FROM collections ORDER BY log_date ASC, id ASC")
     for d, total_eggs in cur.fetchall():
@@ -111,54 +111,99 @@ def build_weekly_ledger_xml(cur, ept: int) -> str:
         return f'<Worksheet ss:Name="Weekly_Ledger"><Table>{cols_xml}<Row>{hdr}</Row></Table></Worksheet>'
 
     first_d = dt.date.fromisoformat(events[0][0])
-    stk = 0.0
     weeks = {}
     for ev in events:
         wk = ((dt.date.fromisoformat(ev[0]) - first_d).days // 7) + 1
         weeks.setdefault(wk, []).append(ev)
 
     rows_xml = []
+    cur_row = 0
+    stk = 0.0
+    prev_total_row = None
+
+    def make_event_row(ev, prev_stock_row):
+        nonlocal stk
+        d, _, tx, qc, qs, prc, tot, paid, bal, buy, exp = ev
+        stk = round(stk + qc - qs, 2)
+        sf = "=RC[-2]-RC[-1]" if prev_stock_row is None else f"=R{prev_stock_row}C+RC[-2]-RC[-1]"
+        tf = ' ss:Formula="=RC[-3]*RC[-1]"' if qs > 0 else ""
+        bf = ' ss:Formula="=RC[-2]-RC[-1]"' if qs > 0 else ""
+        return (
+            f'<Row><Cell><Data ss:Type="String">{escape(format_date_display(d))}</Data></Cell>'
+            f'<Cell><Data ss:Type="String">{escape(tx)}</Data></Cell>'
+            f'<Cell ss:StyleID="sDec"><Data ss:Type="Number">{qc:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sDec"><Data ss:Type="Number">{qs:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sDec" ss:Formula="{sf}"><Data ss:Type="Number">{stk:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sCurr"><Data ss:Type="Number">{prc:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sCurr"{tf}><Data ss:Type="Number">{tot:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sCurr"><Data ss:Type="Number">{paid:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sCurr"{bf}><Data ss:Type="Number">{bal:.2f}</Data></Cell>'
+            f'<Cell><Data ss:Type="String">{escape(buy)}</Data></Cell>'
+            f'<Cell ss:StyleID="sCurr"><Data ss:Type="Number">{exp:.2f}</Data></Cell>'
+            f'<Cell><Data ss:Type="String">-</Data></Cell></Row>'
+        )
+
     for wk in sorted(weeks):
+        # 1. Week banner + column headers
         rows_xml.append(f'<Row><Cell ss:StyleID="sWeek"><Data ss:Type="String">WEEK {wk}</Data></Cell>' + '<Cell ss:StyleID="sWeek"/>' * 11 + '</Row>')
+        cur_row += 1
         rows_xml.append('<Row>' + ''.join(f'<Cell ss:StyleID="sHeader"><Data ss:Type="String">{escape(h)}</Data></Cell>' for h in headers) + '</Row>')
+        cur_row += 1
+
         evs = weeks[wk]
-        w_c = w_s = w_tot = w_p = w_bal = w_e = 0.0
-        for i, (d, _, tx, qc, qs, prc, tot, paid, bal, buy, exp) in enumerate(evs):
-            stk = round(stk + qc - qs, 2)
-            w_c += qc; w_s += qs; w_tot += tot; w_p += paid; w_bal += bal; w_e += exp
-            sf = "=RC[-2]-RC[-1]" if (wk == 1 and i == 0) else ("=R[-4]C+RC[-2]-RC[-1]" if i == 0 else "=R[-1]C+RC[-2]-RC[-1]")
-            tf = ' ss:Formula="=RC[-3]*RC[-1]"' if qs > 0 else ""
-            bf = ' ss:Formula="=RC[-2]-RC[-1]"' if qs > 0 else ""
+        coll_evs = [e for e in evs if e[1] == 1]
+        out_evs = [e for e in evs if e[1] != 1]
+
+        first_data_row = cur_row + 1
+        last_stock_row = prev_total_row
+
+        # 2. All Collections for the week first
+        for ev in coll_evs:
+            rows_xml.append(make_event_row(ev, last_stock_row))
+            cur_row += 1
+            last_stock_row = cur_row
+
+        # 3. Sold & Expenses section at the bottom after the week's collections
+        if out_evs:
             rows_xml.append(
-                f'<Row><Cell><Data ss:Type="String">{escape(format_date_display(d))}</Data></Cell>'
-                f'<Cell><Data ss:Type="String">{escape(tx)}</Data></Cell>'
-                f'<Cell ss:StyleID="sDec"><Data ss:Type="Number">{qc:.2f}</Data></Cell>'
-                f'<Cell ss:StyleID="sDec"><Data ss:Type="Number">{qs:.2f}</Data></Cell>'
-                f'<Cell ss:StyleID="sDec" ss:Formula="{sf}"><Data ss:Type="Number">{stk:.2f}</Data></Cell>'
-                f'<Cell ss:StyleID="sCurr"><Data ss:Type="Number">{prc:.2f}</Data></Cell>'
-                f'<Cell ss:StyleID="sCurr"{tf}><Data ss:Type="Number">{tot:.2f}</Data></Cell>'
-                f'<Cell ss:StyleID="sCurr"><Data ss:Type="Number">{paid:.2f}</Data></Cell>'
-                f'<Cell ss:StyleID="sCurr"{bf}><Data ss:Type="Number">{bal:.2f}</Data></Cell>'
-                f'<Cell><Data ss:Type="String">{escape(buy)}</Data></Cell>'
-                f'<Cell ss:StyleID="sCurr"><Data ss:Type="Number">{exp:.2f}</Data></Cell>'
-                f'<Cell><Data ss:Type="String">-</Data></Cell></Row>'
+                f'<Row><Cell ss:StyleID="sSubHeader"><Data ss:Type="String">SOLD &amp; EXPENSES (WEEK {wk})</Data></Cell>'
+                + '<Cell ss:StyleID="sSubHeader"/>' * 11 + '</Row>'
             )
-        n = len(evs)
+            cur_row += 1
+            for ev in out_evs:
+                rows_xml.append(make_event_row(ev, last_stock_row))
+                cur_row += 1
+                last_stock_row = cur_row
+
+        last_data_row = cur_row
+        w_c = sum(e[3] for e in evs)
+        w_s = sum(e[4] for e in evs)
+        w_tot = sum(e[6] for e in evs)
+        w_p = sum(e[7] for e in evs)
+        w_bal = sum(e[8] for e in evs)
+        w_e = sum(e[10] for e in evs)
+
+        # 4. Weekly Total row with exact R1C1 SUM ranges
         rows_xml.append(
             f'<Row><Cell ss:StyleID="sTotal"><Data ss:Type="String">WEEK {wk} TOTAL</Data></Cell><Cell ss:StyleID="sTotal"/>'
-            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=SUM(R[-{n}]C:R[-1]C)"><Data ss:Type="Number">{w_c:.2f}</Data></Cell>'
-            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=SUM(R[-{n}]C:R[-1]C)"><Data ss:Type="Number">{w_s:.2f}</Data></Cell>'
-            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=R[-1]C"><Data ss:Type="Number">{stk:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_c:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_s:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalDec" ss:Formula="=R{last_data_row}C"><Data ss:Type="Number">{stk:.2f}</Data></Cell>'
             f'<Cell ss:StyleID="sTotal"/>'
-            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{n}]C:R[-1]C)"><Data ss:Type="Number">{w_tot:.2f}</Data></Cell>'
-            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{n}]C:R[-1]C)"><Data ss:Type="Number">{w_p:.2f}</Data></Cell>'
-            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{n}]C:R[-1]C)"><Data ss:Type="Number">{w_bal:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_tot:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_p:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_bal:.2f}</Data></Cell>'
             f'<Cell ss:StyleID="sTotal"/>'
-            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R[-{n}]C:R[-1]C)"><Data ss:Type="Number">{w_e:.2f}</Data></Cell>'
-            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=RC[-5]-RC[-1]"><Data ss:Type="Number">{w_tot - w_e:.2f}</Data></Cell></Row><Row/>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=SUM(R{first_data_row}C:R{last_data_row}C)"><Data ss:Type="Number">{w_e:.2f}</Data></Cell>'
+            f'<Cell ss:StyleID="sTotalCurr" ss:Formula="=RC[-5]-RC[-1]"><Data ss:Type="Number">{w_tot - w_e:.2f}</Data></Cell></Row>'
         )
-    return f'<Worksheet ss:Name="Weekly_Ledger"><Table>{cols_xml}{"".join(rows_xml)}</Table></Worksheet>'
+        cur_row += 1
+        prev_total_row = cur_row
 
+        rows_xml.append("<Row/>")
+        cur_row += 1
+
+    return f'<Worksheet ss:Name="Weekly_Ledger"><Table>{cols_xml}{"".join(rows_xml)}</Table></Worksheet>'
 
 def export_native_excel(cfg: dict) -> None:
     """Export all active farm ledgers and Profit & Loss summary into its own folder."""
@@ -365,6 +410,10 @@ def export_native_excel(cfg: dict) -> None:
   <Style ss:ID="sWeek">
    <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1"/>
    <Interior ss:Color="#FFD966" ss:Pattern="Solid"/>
+  </Style>
+  <Style ss:ID="sSubHeader">
+   <Font ss:FontName="Calibri" ss:Size="10" ss:Bold="1" ss:Color="#1F4E78"/>
+   <Interior ss:Color="#D9E1F2" ss:Pattern="Solid"/>
   </Style>
   <Style ss:ID="sTotal">
    <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1"/>
